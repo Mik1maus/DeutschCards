@@ -1,0 +1,189 @@
+@* ============================================================================
+   ФАЙЛ: Layout/MainLayout.razor
+   ЗАЧЕМ НУЖЕН: Общая оболочка приложения.
+   ВАЖНО ДЛЯ РОЛЕЙ:
+     - Админ (ты) видит все 6 вкладок (включая Импорт, Фото/ИИ и Инструкцию серверов).
+     - Ученик (одногруппники) видит чистое меню ТОЛЬКО из 3 вкладок:
+       1) Учить карточки  2) Словарь  3) Группа и вход
+       и полностью переведённый интерфейс на своём языке (RU / UA / TR / AR / EN)!
+   ============================================================================ *@
+
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject HybridDeckAndProgressService AppState
+@inject UiLocalizationService L
+
+<div class="app-shell">
+    <!-- Боковое меню (ноутбук / планшет) -->
+    <aside class="sidebar">
+        <div class="brand">
+            <span>🇩🇪</span>
+            <span>DeutschCards</span>
+        </div>
+
+        <nav class="nav-list">
+            <NavLink class="nav-link-item" href="" Match="NavLinkMatch.All" data-testid="nav-study">
+                <span>🃏</span><span>@L.T("nav_study")</span>
+            </NavLink>
+            <NavLink class="nav-link-item" href="deck" data-testid="nav-deck">
+                <span>📚</span><span>@L.T("nav_deck") (@AppState.VisibleCards.Count)</span>
+            </NavLink>
+
+            @if (AppState.IsAdmin)
+            {
+                <NavLink class="nav-link-item" href="import" data-testid="nav-import">
+                    <span>📥</span><span>@L.T("nav_import")</span>
+                </NavLink>
+                <NavLink class="nav-link-item" href="ai-extract" data-testid="nav-ai">
+                    <span>📷</span><span>@L.T("nav_ai")</span>
+                </NavLink>
+            }
+
+            <NavLink class="nav-link-item" href="group" data-testid="nav-group">
+                <span>👥</span><span>@L.T("nav_group")</span>
+            </NavLink>
+
+            @if (AppState.IsAdmin)
+            {
+                <NavLink class="nav-link-item" href="guide" data-testid="nav-guide">
+                    <span>📘</span><span>@L.T("nav_guide")</span>
+                </NavLink>
+            }
+        </nav>
+
+        <div class="sidebar-footer">
+            <div>@L.T("account_label"): <strong>@AppState.ActiveDisplayName</strong></div>
+            <div>@L.T("role_label"): <strong>@(AppState.IsAdmin ? L.T("role_admin") : L.T("role_student"))</strong></div>
+            @if (AppState.PendingOutbox.Count > 0)
+            {
+                <div style="color: #FCD34D;">⏳ Offline sync: @AppState.PendingOutbox.Count</div>
+            }
+        </div>
+    </aside>
+
+    <!-- Основная область -->
+    <div class="main-area">
+        <header class="topbar">
+            <div class="topbar-brand-mobile">🇩🇪 DeutschCards</div>
+
+            <div class="topbar-badges">
+                <!-- Переключатель языка (RU / UA / TR / AR / EN) -->
+                <select class="select" style="width: auto; min-height: 36px; padding: 4px 10px; font-size: 0.84rem; font-weight: 700;"
+                        value="@L.CurrentLang"
+                        @onchange="OnLanguageChangedAsync"
+                        data-testid="lang-selector">
+                    @foreach (var lang in UiLocalizationService.Languages)
+                    {
+                        <option value="@lang.Code">@lang.FlagAndName</option>
+                    }
+                </select>
+
+                <span class="badge @ModeBadgeClass" data-testid="mode-badge">@ModeBadgeText</span>
+                <span class="badge @(AppState.IsAdmin ? "badge-admin" : "badge-student")" data-testid="active-role-badge">
+                    @(AppState.IsAdmin ? L.T("role_admin") : L.T("role_student"))
+                </span>
+
+                @if (!AppState.IsCloudMode)
+                {
+                    <button class="btn btn-sm" @onclick="AppState.ToggleDemoRoleAsync" data-testid="demo-role-toggle">
+                        @(AppState.IsAdmin ? L.T("switch_to_student") : L.T("switch_to_admin"))
+                    </button>
+                }
+                else if (AppState.PendingOutbox.Count > 0)
+                {
+                    <button class="btn btn-sm btn-warning" @onclick="SyncNowAsync">
+                        🔄 (@AppState.PendingOutbox.Count)
+                    </button>
+                }
+            </div>
+        </header>
+
+        <main class="page-content">
+            @if (!_ready)
+            {
+                <div class="panel" style="text-align: center; padding: 36px;">
+                    <div class="boot-spinner" style="margin: 0 auto 14px;"></div>
+                    <p class="muted">DeutschCards...</p>
+                </div>
+            }
+            else
+            {
+                @Body
+            }
+        </main>
+    </div>
+
+    <!-- Нижнее меню для телефона (у Ученика аккуратные 3 кнопки, у Админа — все 6) -->
+    <nav class="bottom-nav">
+        <NavLink href="" Match="NavLinkMatch.All">
+            <span class="nav-icon">🃏</span><span>@L.T("nav_study_short")</span>
+        </NavLink>
+        <NavLink href="deck">
+            <span class="nav-icon">📚</span><span>@L.T("nav_deck")</span>
+        </NavLink>
+        @if (AppState.IsAdmin)
+        {
+            <NavLink href="import">
+                <span class="nav-icon">📥</span><span>@L.T("nav_import_short")</span>
+            </NavLink>
+            <NavLink href="ai-extract">
+                <span class="nav-icon">📷</span><span>@L.T("nav_ai_short")</span>
+            </NavLink>
+        }
+        <NavLink href="group">
+            <span class="nav-icon">👥</span><span>@L.T("nav_group_short")</span>
+        </NavLink>
+        @if (AppState.IsAdmin)
+        {
+            <NavLink href="guide">
+                <span class="nav-icon">📘</span><span>@L.T("nav_guide_short")</span>
+            </NavLink>
+        }
+    </nav>
+</div>
+
+@code {
+    private bool _ready;
+
+    private string ModeBadgeText
+    {
+        get
+        {
+            if (!AppState.IsOnline) return "🚌 Offline";
+            if (AppState.IsCloudMode) return AppState.Group is not null ? $"☁️ {AppState.Group.Name}" : "☁️ Cloud";
+            return "💾 Demo";
+        }
+    }
+
+    private string ModeBadgeClass => !AppState.IsOnline
+        ? "badge-offline"
+        : (AppState.IsCloudMode ? "badge-cloud" : "badge-demo");
+
+    protected override async Task OnInitializedAsync()
+    {
+        AppState.StateChanged += HandleStateChanged;
+        L.LanguageChanged += HandleStateChanged;
+        await L.InitializeAsync();
+        await AppState.InitializeAsync();
+        _ready = true;
+    }
+
+    private async Task OnLanguageChangedAsync(ChangeEventArgs e)
+    {
+        var code = e.Value?.ToString();
+        if (!string.IsNullOrWhiteSpace(code))
+        {
+            await L.SetLanguageAsync(code);
+        }
+    }
+
+    private async Task SyncNowAsync() => await AppState.SyncWithCloudAsync();
+
+    private void HandleStateChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        AppState.StateChanged -= HandleStateChanged;
+        L.LanguageChanged -= HandleStateChanged;
+    }
+}

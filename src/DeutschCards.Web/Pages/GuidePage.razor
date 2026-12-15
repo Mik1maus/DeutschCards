@@ -1,0 +1,61 @@
+@* ============================================================================
+   ФАЙЛ: Pages/GuidePage.razor
+   ЗАЧЕМ НУЖЕН: Понятная шпаргалка прямо внутри приложения: как загрузить
+   свои 300+ слов, как поставить иконку на Android/iPhone для автобуса,
+   как подключить бесплатное облако для друга и где читать C#-код!
+   ============================================================================ *@
+
+@page "/guide"
+
+<PageTitle>Инструкция 1-2-3 — DeutschCards</PageTitle>
+
+<div class="panel">
+    <h2>📘 Инструкция «Нажми 1, 2, 3» — всё бесплатно (0$)</h2>
+    <p class="muted">
+        Без сложного жаргона. Всё приложение уже работает прямо сейчас — и с него можно начинать учить 366 базовых немецких слов.
+    </p>
+
+    <div class="step-card">
+        <strong>Шаг 1. Перенеси свои 300+ слов из NotebookLM (1 минута)</strong>
+        <p style="margin: 6px 0 0;">
+            Скопируй список слов из NotebookLM → открой вкладку <a href="import"><strong>📥 Импорт</strong></a> → вставь текст → нажми «Распознать» и «Импортировать».
+            Парсер сам разложит артикли (<code>der / die / das</code>) по цветам и уберёт дубликаты.
+        </p>
+    </div>
+
+    <div class="step-card">
+        <strong>Шаг 2. Поставь иконку на телефон для автобуса (офлайн!)</strong>
+        <ul style="margin: 6px 0 0; padding-left: 18px;">
+            <li><strong>Android (Chrome):</strong> меню ⋮ → <em>«Установить приложение»</em> (или «Добавить на главный экран»). После этого DeutschCards появится даже в меню «Поделиться» из Gemini!</li>
+            <li><strong>iPhone (Safari):</strong> кнопка «Поделиться» (квадрат со стрелкой вверх) → <em>«На экран "Домой"»</em>.</li>
+        </ul>
+    </div>
+
+    <div class="step-card">
+        <strong>Шаг 3. Подключи друзей с курсов за 0$ (Supabase)</strong>
+        <ol style="margin: 6px 0 0; padding-left: 18px;">
+            <li>Создай бесплатный проект на <strong>supabase.com</strong> (0$, до 50 000 пользователей в месяц).</li>
+            <li>В разделе <strong>SQL Editor</strong> выполни файл <code>supabase/schema.sql</code> из репозитория.</li>
+            <li>Скопируй <strong>Project URL</strong> и <strong>Publishable Key</strong> (Settings → API) и вставь их на вкладке <a href="group"><strong>👥 Группа и вход</strong></a>.</li>
+            <li>Зарегистрируйся, создай группу — и скинь одногруппникам ссылку на сайт + код вида <code>DE-XXXX-XXXX</code>!</li>
+        </ol>
+    </div>
+
+    <div class="step-card">
+        <strong>Шаг 4. Хочешь, чтобы фото учебника распознавал Gemini AI?</strong>
+        <p style="margin: 6px 0 0;">
+            Получи бесплатный ключ в <strong>Google AI Studio</strong> (<code>aistudio.google.com</code>) и сохрани его в секретах сервера Supabase командой:<br />
+            <code>supabase secrets set GEMINI_API_KEY=твой_ключ</code><br />
+            <code>supabase functions deploy gemini-extract --no-verify-jwt</code><br />
+            Так ключ останется на сервере и никто из одногруппников его не увидит!
+        </p>
+    </div>
+
+    <div class="step-card">
+        <strong>Шаг 5. Как разбираться в C#-коде этого проекта</strong>
+        <p style="margin: 6px 0 0;">
+            Открой файл <code>docs/ШПАРГАЛКА_ПО_КОДУ_CSHARP.md</code> в папке проекта — там расписано простыми словами, с какого файла начинать читать C#,
+            как устроен алгоритм повторения <code>SrsEngine.cs</code> и как Blazor вызывает немецкую озвучку!
+        </p>
+    </div>
+</div>

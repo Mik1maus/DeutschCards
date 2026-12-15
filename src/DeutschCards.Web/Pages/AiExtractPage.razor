@@ -1,0 +1,211 @@
+@* ============================================================================
+   ФАЙЛ: Pages/AiExtractPage.razor
+   ЗАЧЕМ НУЖЕН: Удобный экран для твоего главного сценария:
+   сфоткал страницу учебника на курсах ИЛИ вставил ответ из чата Gemini ->
+   защищённая серверная функция Gemini API сама вытащила слова, проверила
+   артикли der/die/das и выдала готовые карточки!
+   ============================================================================ *@
+
+@page "/ai-extract"
+@inject HybridDeckAndProgressService AppState
+@inject ImageResizeInteropService ImageResizer
+@inject IBulkVocabularyParser LocalParser
+
+<PageTitle>Фото и ИИ Gemini — DeutschCards</PageTitle>
+
+<div class="panel">
+    <h2>📷 Добавить слова по фото книги или тексту из Gemini</h2>
+    <p class="muted">
+        Загрузи фото страницы учебника (оно автоматически сожмётся прямо на телефоне) или вставь текст из чата Gemini.
+        Твой секретный ключ <code>GEMINI_API_KEY</code> надёжно спрятан в серверной функции Supabase — одногруппники его не увидят!
+    </p>
+
+    @if (!AppState.IsAdmin)
+    {
+        <div class="alert alert-warning">
+            Ты сейчас в роли <strong>Ученик</strong>. Защищённая ИИ-функция по умолчанию доступна только Админу,
+            но ты можешь быстро разобрать текстовый список локально и добавить его в свои личные слова.
+        </div>
+    }
+
+    <div class="form-grid" style="margin-bottom: 12px;">
+        <div class="form-group">
+            <label>📷 Фото страницы учебника / тетради</label>
+            <InputFile OnChange="OnPhotoSelectedAsync" accept="image/*" class="input" data-testid="ai-photo-input" />
+            @if (_resizedPhoto is not null)
+            {
+                <div style="margin-top: 8px;">
+                    <img src="@_resizedPhoto.PreviewUrl" alt="Превью страницы"
+                         style="max-width: 100%; max-height: 220px; border-radius: 12px; border: 1px solid var(--border);" />
+                    <div class="muted">Сжато для быстрой отправки: @_resizedPhoto.Width × @_resizedPhoto.Height px</div>
+                </div>
+            }
+        </div>
+
+        <div class="form-group">
+            <label>Тема / глава книги (подсказка для ИИ)</label>
+            <input class="input" placeholder="Например: Глава 4 — В универе" @bind="_categoryHint" data-testid="ai-category-hint" />
+        </div>
+    </div>
+
+    <div class="form-group" style="margin-bottom: 12px;">
+        <label>📝 Или вставь сырой ответ из чата Gemini:</label>
+        <textarea class="textarea"
+                  placeholder="Вставь сюда ответ Gemini с переводом слов из книги..."
+                  @bind="_textInput"
+                  data-testid="ai-text-input"></textarea>
+    </div>
+
+    <div class="row-wrap">
+        <button class="btn btn-primary" @onclick="RunGeminiExtractAsync" disabled="@_busy" data-testid="btn-run-ai-extract">
+            @(_busy ? "⏳ Gemini распознаёт..." : "✨ Распознать через Gemini AI")
+        </button>
+
+        <button class="btn" @onclick="RunLocalTextExtract" disabled="@(_busy || string.IsNullOrWhiteSpace(_textInput))">
+            ⚡ Разобрать текст офлайн (без сервера)
+        </button>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(_message))
+{
+    <div class="alert @(_isError ? "alert-danger" : "alert-info")">@_message</div>
+}
+
+@if (_extractedCards.Count > 0)
+{
+    <div class="panel">
+        <div class="row-wrap" style="justify-content: space-between; margin-bottom: 12px;">
+            <h3 style="margin: 0;">Готовые карточки (@_extractedCards.Count)</h3>
+            <button class="btn btn-success" @onclick="SaveExtractedCardsAsync" data-testid="btn-save-ai-cards">
+                ✅ Сохранить в @(AppState.IsAdmin ? "общую колоду группы" : "личные слова")
+            </button>
+        </div>
+
+        <div class="preview-table-wrap">
+            <table class="preview-table">
+                <thead>
+                    <tr>
+                        <th>Артикль</th>
+                        <th>Слово</th>
+                        <th>Перевод</th>
+                        <th>Пример</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @for (int i = 0; i < _extractedCards.Count; i++)
+                    {
+                        var idx = i;
+                        var c = _extractedCards[idx];
+                        <tr data-testid="ai-preview-row">
+                            <td>
+                                <span class="article-badge @c.ArticleCssClass">
+                                    @(c.HasArticle ? c.DisplayArticlePrefix : c.PartOfSpeech.ToRussianLabel())
+                                </span>
+                            </td>
+                            <td><strong>@c.Word</strong></td>
+                            <td>@c.TranslationRu</td>
+                            <td class="muted">@c.ExampleDe</td>
+                            <td>
+                                <button class="btn btn-sm" @onclick="() => _extractedCards.RemoveAt(idx)">✖</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+    private ResizedImagePayload? _resizedPhoto;
+    private string _textInput = string.Empty;
+    private string _categoryHint = "Из книги";
+    private bool _busy;
+    private string _message = string.Empty;
+    private bool _isError;
+    private List<VocabCard> _extractedCards = new();
+
+    private async Task OnPhotoSelectedAsync(InputFileChangeEventArgs e)
+    {
+        _message = string.Empty;
+        _isError = false;
+        try
+        {
+            _resizedPhoto = await ImageResizer.ResizeBrowserFileAsync(e.File);
+        }
+        catch (Exception ex)
+        {
+            _message = $"Не удалось обработать фото: {ex.Message}";
+            _isError = true;
+        }
+    }
+
+    private async Task RunGeminiExtractAsync()
+    {
+        _message = string.Empty;
+        _isError = false;
+
+        if (_resizedPhoto is null && string.IsNullOrWhiteSpace(_textInput))
+        {
+            _message = "Выбери фото страницы книги или вставь текст из Gemini.";
+            _isError = true;
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var mode = _resizedPhoto is not null ? "image" : "text";
+            var res = await AppState.ExtractWithGeminiAsync(
+                mode: mode,
+                imageBase64: _resizedPhoto?.Base64,
+                mimeType: _resizedPhoto?.MimeType,
+                text: _textInput,
+                categoryHint: _categoryHint);
+
+            if (!res.Success || res.Data is null)
+            {
+                _message = res.ErrorMessage;
+                _isError = true;
+                return;
+            }
+
+            _extractedCards = res.Data.Cards;
+            foreach (var c in _extractedCards)
+            {
+                c.Source = mode == "image" ? "gemini_photo" : "gemini_text";
+            }
+
+            _message = $"Модель {res.Data.ModelUsed} нашла {_extractedCards.Count} карточек! Проверь и нажми «Сохранить».";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void RunLocalTextExtract()
+    {
+        var parsed = LocalParser.Parse(_textInput, AppState.VisibleCards, _categoryHint, "A1", "gemini_text");
+        _extractedCards = parsed.Items.Where(x => !x.IsDuplicate).Select(x => x.Card).ToList();
+        _isError = _extractedCards.Count == 0;
+        _message = _extractedCards.Count > 0
+            ? $"Локально распознано {_extractedCards.Count} новых слов (формат: {parsed.DetectedFormat})."
+            : "Не удалось распознать пары «слово — перевод» офлайн. Попробуй «Распознать через Gemini AI».";
+    }
+
+    private async Task SaveExtractedCardsAsync()
+    {
+        var res = await AppState.AddCardsAsync(_extractedCards, asPersonal: !AppState.IsAdmin);
+        _message = res.Message;
+        _isError = !res.Ok;
+        if (res.Ok)
+        {
+            _extractedCards.Clear();
+            _resizedPhoto = null;
+            _textInput = string.Empty;
+        }
+    }
+}

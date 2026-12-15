@@ -1,0 +1,5 @@
+# Конфигурация Supabase Edge Functions для DeutschCards
+# Мы проверяем JWT токен вручную внутри функции через supabase.auth.getUser(),
+# чтобы всё стабильно работало как с legacy anon-ключами, так и с новыми sb_publishable_* ключами.
+[functions.gemini-extract]
+verify_jwt = false

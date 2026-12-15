@@ -1,0 +1,183 @@
+@* ============================================================================
+   ФАЙЛ: Pages/ShareTargetPage.razor
+   ЗАЧЕМ НУЖЕН: Сюда попадает текст, когда на Android в приложении Gemini ты
+   нажимаешь «Поделиться -> DeutschCards»! На iPhone и ноутбуке здесь же есть
+   кнопка «Вставить из буфера обмена» в один клик.
+   ============================================================================ *@
+
+@page "/share-target"
+@inject NavigationManager Nav
+@inject HybridDeckAndProgressService AppState
+@inject ShareTargetPayloadParser ShareParser
+@inject LocalStoreService Store
+
+<PageTitle>Быстрый приём из Gemini — DeutschCards</PageTitle>
+
+<div class="panel">
+    <h2>📲 Приём слов из Gemini (кнопка «Поделиться»)</h2>
+    <p class="muted">
+        Если ты нажал «Поделиться → DeutschCards» на Android, текст уже здесь.
+        На iPhone или ноутбуке просто скопируй ответ Gemini и нажми кнопку ниже.
+    </p>
+
+    <div class="row-wrap" style="margin-bottom: 12px;">
+        <button class="btn btn-primary" @onclick="PasteFromClipboardAsync" data-testid="btn-paste-clipboard">
+            📋 Вставить из буфера обмена
+        </button>
+        <button class="btn" @onclick="ParseLocal">
+            ⚡ Разобрать офлайн
+        </button>
+        <button class="btn" @onclick="EnrichWithGeminiAsync" disabled="@_busy" data-testid="btn-share-ai-enrich">
+            @(_busy ? "⏳ Gemini..." : "✨ Дополнить артикли и примеры через ИИ")
+        </button>
+    </div>
+
+    <textarea class="textarea"
+              placeholder="Здесь появится текст из приложения Gemini..."
+              @bind="_rawText"
+              data-testid="share-raw-text"></textarea>
+</div>
+
+@if (!string.IsNullOrEmpty(_message))
+{
+    <div class="alert @(_isError ? "alert-danger" : "alert-success")">@_message</div>
+}
+
+@if (_cards.Count > 0)
+{
+    <div class="panel">
+        <div class="row-wrap" style="justify-content: space-between; margin-bottom: 10px;">
+            <h3 style="margin: 0;">Готовые карточки (@_cards.Count)</h3>
+            <button class="btn btn-success" @onclick="SaveAllAsync" data-testid="btn-save-shared-cards">
+                ✅ Сохранить в словарь
+            </button>
+        </div>
+
+        <div class="preview-table-wrap">
+            <table class="preview-table">
+                <thead>
+                    <tr>
+                        <th>Артикль</th>
+                        <th>Слово</th>
+                        <th>Перевод</th>
+                        <th>Пример</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var c in _cards)
+                    {
+                        <tr data-testid="share-preview-row">
+                            <td><span class="article-badge @c.ArticleCssClass">@(c.HasArticle ? c.DisplayArticlePrefix : "—")</span></td>
+                            <td><strong>@c.Word</strong></td>
+                            <td>@c.TranslationRu</td>
+                            <td class="muted">@c.ExampleDe</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "title")] public string? QueryTitle { get; set; }
+    [SupplyParameterFromQuery(Name = "text")] public string? QueryText { get; set; }
+    [SupplyParameterFromQuery(Name = "url")] public string? QueryUrl { get; set; }
+
+    private const string DraftKey = "deutschcards:share_draft";
+    private string _rawText = string.Empty;
+    private List<VocabCard> _cards = new();
+    private string _message = string.Empty;
+    private bool _isError;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var incoming = ShareTargetPayloadParser.BuildCleanText(QueryTitle, QueryText, QueryUrl);
+        if (!string.IsNullOrWhiteSpace(incoming))
+        {
+            _rawText = incoming;
+            await Store.SetAsync(DraftKey, _rawText);
+            ParseLocal();
+        }
+        else
+        {
+            var savedDraft = await Store.GetAsync<string>(DraftKey);
+            if (!string.IsNullOrWhiteSpace(savedDraft))
+            {
+                _rawText = savedDraft;
+            }
+        }
+    }
+
+    private async Task PasteFromClipboardAsync()
+    {
+        var clip = await Store.ReadClipboardAsync();
+        if (string.IsNullOrWhiteSpace(clip))
+        {
+            _message = "Буфер обмена пуст или браузер не дал доступ — просто вставь текст вручную в поле ниже.";
+            _isError = true;
+            return;
+        }
+
+        _rawText = clip;
+        await Store.SetAsync(DraftKey, _rawText);
+        ParseLocal();
+    }
+
+    private void ParseLocal()
+    {
+        _message = string.Empty;
+        _isError = false;
+        var parsed = ShareParser.ParseSharedPayload(QueryTitle, _rawText, QueryUrl, AppState.VisibleCards);
+        _cards = parsed.Items.Where(x => !x.IsDuplicate).Select(x => x.Card).ToList();
+
+        if (_cards.Count == 0)
+        {
+            _message = "Готовых пар «слово — перевод» офлайн не найдено. Если это свободный текст из Gemini, нажми «Дополнить через ИИ».";
+            _isError = true;
+        }
+        else
+        {
+            _message = $"Распознано новых слов: {_cards.Count}. Нажми «Сохранить в словарь»!";
+        }
+    }
+
+    private async Task EnrichWithGeminiAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_rawText)) return;
+        _busy = true;
+        _message = string.Empty;
+        try
+        {
+            var res = await AppState.ExtractWithGeminiAsync("text", null, null, _rawText, QueryTitle ?? "Из Gemini");
+            if (!res.Success || res.Data is null)
+            {
+                _message = res.ErrorMessage;
+                _isError = true;
+                return;
+            }
+
+            _cards = res.Data.Cards;
+            _isError = false;
+            _message = $"ИИ ({res.Data.ModelUsed}) подготовил {_cards.Count} карточек с артиклями и примерами!";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SaveAllAsync()
+    {
+        var res = await AppState.AddCardsAsync(_cards, asPersonal: !AppState.IsAdmin);
+        _message = res.Message;
+        _isError = !res.Ok;
+        if (res.Ok)
+        {
+            _cards.Clear();
+            _rawText = string.Empty;
+            await Store.RemoveAsync(DraftKey);
+        }
+    }
+}

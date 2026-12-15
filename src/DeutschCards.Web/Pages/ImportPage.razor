@@ -1,0 +1,215 @@
+@* ============================================================================
+   ФАЙЛ: Pages/ImportPage.razor
+   ЗАЧЕМ НУЖЕН: Массовый перенос твоих 300+ слов из NotebookLM, чата Gemini,
+   Google Таблиц, CSV или Markdown буквально за 10 секунд!
+   ============================================================================ *@
+
+@page "/import"
+@inject HybridDeckAndProgressService AppState
+@inject IBulkVocabularyParser BulkParser
+
+<PageTitle>Импорт слов (NotebookLM) — DeutschCards</PageTitle>
+
+<div class="panel">
+    <h2>📥 Массовый импорт из NotebookLM / Gemini / Таблиц</h2>
+    <p class="muted">
+        Просто скопируй весь список своих 300+ слов из NotebookLM и вставь сюда.
+        Парсер сам поймёт таблицы Markdown, CSV, TSV, списки через тире (<code>der Hund (-e) — собака</code>) и блоки с <code>Пример:</code>.
+    </p>
+
+    <div class="form-grid" style="margin-bottom: 12px;">
+        <div class="form-group">
+            <label>Тема по умолчанию</label>
+            <input class="input" @bind="_defaultCategory" />
+        </div>
+        <div class="form-group">
+            <label>Уровень по умолчанию</label>
+            <select class="select" @bind="_defaultCefr">
+                <option value="A1">A1</option>
+                <option value="A2">A2</option>
+                <option value="B1">B1</option>
+                <option value="B2">B2</option>
+            </select>
+        </div>
+    </div>
+
+    <div class="form-group" style="margin-bottom: 12px;">
+        <label>Вставь список слов сюда:</label>
+        <textarea class="textarea"
+                  placeholder="Например:&#10;der Tisch (-e) — стол&#10;Пример: Der Tisch steht am Fenster. — Стол стоит у окна.&#10;die Lampe | лампа | Die Lampe ist an."
+                  @bind="_rawText"
+                  data-testid="bulk-import-textarea"></textarea>
+    </div>
+
+    <div class="row-wrap">
+        <button class="btn btn-primary" @onclick="RunParse" data-testid="btn-parse-bulk">
+            🔍 Распознать слова
+        </button>
+        <button class="btn" @onclick="FillExample">
+            ✨ Подставить пример из NotebookLM
+        </button>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(_statusMessage))
+{
+    <div class="alert @(_statusIsError ? "alert-danger" : "alert-success")">@_statusMessage</div>
+}
+
+@if (_result is not null && _result.Items.Count > 0)
+{
+    <div class="panel">
+        <div class="row-wrap" style="justify-content: space-between; margin-bottom: 12px;">
+            <div>
+                <h3 style="margin: 0;">Предпросмотр: найдено @_result.Items.Count слов</h3>
+                <div class="muted">
+                    Формат: <strong>@_result.DetectedFormat</strong> •
+                    Дубликатов: <strong>@_result.DuplicateCount</strong> •
+                    Без артикля (проверь!): <strong>@_result.MissingArticleCount</strong>
+                </div>
+            </div>
+
+            <div class="row-wrap">
+                <label style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600;">
+                    <input type="checkbox" checked="@_skipDuplicates" @onchange="OnSkipDuplicatesChanged" data-testid="toggle-skip-duplicates" />
+                    Пропускать дубликаты
+                </label>
+
+                <button class="btn btn-success" @onclick="CommitImportAsync" data-testid="btn-commit-bulk-import">
+                    ✅ Импортировать выбранные (@SelectedCount)
+                </button>
+            </div>
+        </div>
+
+        <div class="preview-table-wrap">
+            <table class="preview-table" data-testid="bulk-preview-table">
+                <thead>
+                    <tr>
+                        <th>✓</th>
+                        <th>Артикль</th>
+                        <th>Слово</th>
+                        <th>Перевод</th>
+                        <th>Пример / Мн. ч.</th>
+                        <th>Статус</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var item in _result.Items)
+                    {
+                        <tr data-testid="bulk-preview-row">
+                            <td><input type="checkbox" @bind="item.Selected" /></td>
+                            <td>
+                                <span class="article-badge @item.Card.ArticleCssClass">
+                                    @(item.Card.HasArticle ? item.Card.DisplayArticlePrefix : "—")
+                                </span>
+                            </td>
+                            <td><strong>@item.Card.Word</strong></td>
+                            <td>@item.Card.TranslationRu</td>
+                            <td class="muted">
+                                @if (!string.IsNullOrWhiteSpace(item.Card.PluralForm))
+                                {
+                                    <div>Pl.: @item.Card.PluralForm</div>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(item.Card.ExampleDe))
+                                {
+                                    <div>@item.Card.ExampleDe</div>
+                                }
+                            </td>
+                            <td>
+                                @if (item.IsDuplicate)
+                                {
+                                    <span class="badge badge-offline">Дубликат</span>
+                                }
+                                else if (item.MissingArticleWarning)
+                                {
+                                    <span class="badge badge-offline">⚠ Нет артикля</span>
+                                }
+                                else
+                                {
+                                    <span class="badge badge-cloud">Готово</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+    private string _rawText = string.Empty;
+    private string _defaultCategory = "Импорт NotebookLM";
+    private string _defaultCefr = "A1";
+    private bool _skipDuplicates = true;
+
+    private BulkParseResult? _result;
+    private string _statusMessage = string.Empty;
+    private bool _statusIsError;
+
+    private int SelectedCount => _result?.Items.Count(i => i.Selected) ?? 0;
+
+    private void FillExample()
+    {
+        _rawText = @"| Слово | Перевод | Пример |
+|---|---|---|
+| der Kugelschreiber | шариковая ручка | Ich schreibe mit einem Kugelschreiber. |
+| die Steckdose | розетка | Wo ist hier eine Steckdose für den Laptop? |
+| das Ladegerät | зарядное устройство | Hast du mein Ladegerät gesehen? |
+1. **der Kopfhörer (-)** — наушники
+Пример: Im Bus höre ich Deutsch mit Kopfhörern. — В автобусе я слушаю немецкий в наушниках.";
+        RunParse();
+    }
+
+    private void RunParse()
+    {
+        _statusMessage = string.Empty;
+        _result = BulkParser.Parse(_rawText, AppState.VisibleCards, _defaultCategory, _defaultCefr, "notebooklm_import");
+        ApplyDuplicateSelection();
+        if (_result.Items.Count == 0)
+        {
+            _statusMessage = "Не удалось найти пары «слово — перевод». Попробуй разделить слова тире (—) или вертикальной чертой (|).";
+            _statusIsError = true;
+        }
+    }
+
+    private void OnSkipDuplicatesChanged(ChangeEventArgs e)
+    {
+        _skipDuplicates = e.Value is bool b && b;
+        ApplyDuplicateSelection();
+    }
+
+    private void ApplyDuplicateSelection()
+    {
+        if (_result is null) return;
+        foreach (var item in _result.Items)
+        {
+            if (item.IsDuplicate)
+            {
+                item.Selected = !_skipDuplicates;
+            }
+        }
+    }
+
+    private async Task CommitImportAsync()
+    {
+        if (_result is null) return;
+        var chosen = _result.Items.Where(i => i.Selected).Select(i => i.Card).ToList();
+        if (chosen.Count == 0)
+        {
+            _statusMessage = "Не выбрано ни одной карточки.";
+            _statusIsError = true;
+            return;
+        }
+
+        // Админ импортирует в общую колоду группы; Ученик — в свои личные слова
+        var res = await AppState.AddCardsAsync(chosen, asPersonal: !AppState.IsAdmin);
+        _statusMessage = res.Message;
+        _statusIsError = !res.Ok;
+        if (res.Ok)
+        {
+            _rawText = string.Empty;
+            _result = null;
+        }
+    }
+}

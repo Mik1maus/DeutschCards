@@ -1,0 +1,82 @@
+# Автоматическая бесплатная публикация DeutschCards на GitHub Pages (0$)
+# Разделено на два шага (build -> deploy) на актуальных v4/v5 экшенах,
+# чтобы исключить известную гонку индексации артефактов GitHub Pages.
+name: Deploy DeutschCards to GitHub Pages
+
+on:
+  push:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Скачать код репозитория
+        uses: actions/checkout@v4
+
+      - name: Установить .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Прогнать C# тесты ядра
+        run: dotnet test tests/DeutschCards.Core.Tests/DeutschCards.Core.Tests.csproj -c Release
+
+      - name: Подставить путь репозитория в <base href> ДО публикации
+        run: |
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          sed -i "s|<base href=\"/\" />|<base href=\"/${REPO_NAME}/\" />|g" src/DeutschCards.Web/wwwroot/index.html
+
+      - name: Опубликовать Blazor WebAssembly PWA
+        run: dotnet publish src/DeutschCards.Web/DeutschCards.Web.csproj -c Release -o publish
+
+      - name: Добавить .nojekyll и SPA-редирект 404.html
+        run: |
+          touch publish/wwwroot/.nojekyll
+          cat << 'EOF' > publish/wwwroot/404.html
+          <!DOCTYPE html>
+          <html lang="ru">
+          <head>
+            <meta charset="utf-8" />
+            <title>DeutschCards — переход...</title>
+            <script>
+              var pathSegmentsToKeep = 1;
+              var l = window.location;
+              l.replace(
+                l.protocol + '//' + l.hostname + (l.port ? ':' + l.port : '') +
+                l.pathname.split('/').slice(0, 1 + pathSegmentsToKeep).join('/') + '/?/' +
+                l.pathname.slice(1).split('/').slice(pathSegmentsToKeep).join('/').replace(/&/g, '~and~') +
+                (l.search ? '&' + l.search.slice(1).replace(/&/g, '~and~') : '') +
+                l.hash
+              );
+            </script>
+          </head>
+          <body></body>
+          </html>
+          EOF
+
+      - name: Загрузить артефакт для GitHub Pages
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: publish/wwwroot
+
+  deploy:
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Опубликовать сайт
+        id: deployment
+        uses: actions/deploy-pages@v5

@@ -1,0 +1,16 @@
+<Router AppAssembly="@typeof(App).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)" />
+        <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <PageTitle>Страница не найдена — DeutschCards</PageTitle>
+        <LayoutView Layout="@typeof(MainLayout)">
+            <div class="panel">
+                <h2>Страница не найдена</h2>
+                <p class="muted">Похоже, ты перешёл по неизвестной ссылке.</p>
+                <a class="btn btn-primary" href="">Вернуться к карточкам</a>
+            </div>
+        </LayoutView>
+    </NotFound>
+</Router>

@@ -1,0 +1,354 @@
+@* ============================================================================
+   ФАЙЛ: Pages/StudyPage.razor
+   ЗАЧЕМ НУЖЕН: Главный экран карточек с поддержкой 5 языков группы
+   (Русский, Українська, Türkçe, العربية [RTL], English), цветными артиклями
+   и мгновенной озвучкой как немецкого слова/примера (de-DE), так и перевода!
+   ============================================================================ *@
+
+@page "/"
+@page "/study"
+@implements IDisposable
+@inject HybridDeckAndProgressService AppState
+@inject WebSpeechTtsService Tts
+@inject UiLocalizationService L
+
+<PageTitle>@L.T("nav_study") — DeutschCards</PageTitle>
+
+<div @onkeydown="HandleKeyDown" tabindex="0" style="outline: none;">
+    <!-- Статистика прогресса -->
+    <div class="stats-strip">
+        <div class="stat-tile">
+            <div class="stat-value" data-testid="stats-due-count">@_queue.Count</div>
+            <div class="stat-label">@L.T("stat_due")</div>
+        </div>
+        <div class="stat-tile">
+            <div class="stat-value" data-testid="stats-total-count">@_stats.TotalCards</div>
+            <div class="stat-label">@L.T("stat_total")</div>
+        </div>
+        <div class="stat-tile">
+            <div class="stat-value" data-testid="stats-mastered-count" style="color: var(--success);">@_stats.MasteredCount</div>
+            <div class="stat-label">@L.T("stat_mastered") (@_stats.MasteredPercent%)</div>
+        </div>
+        <div class="stat-tile">
+            <div class="stat-value" style="color: var(--die-pl);">@_stats.ReviewedTodayCount</div>
+            <div class="stat-label">@L.T("stat_today")</div>
+        </div>
+    </div>
+
+    <!-- Фильтры и настройки тренировки -->
+    <div class="panel" style="padding: 12px 14px;">
+        <div class="row-wrap">
+            <select class="select" style="max-width: 220px;" value="@_selectedCategory" @onchange="OnCategoryChanged" data-testid="filter-topic">
+                <option value="">@L.T("all_topics")</option>
+                @foreach (var cat in AppState.AvailableCategories)
+                {
+                    <option value="@cat">@cat</option>
+                }
+            </select>
+
+            <select class="select" style="max-width: 120px;" value="@_selectedCefr" @onchange="OnCefrChanged" data-testid="filter-cefr">
+                <option value="">@L.T("level")</option>
+                @foreach (var lvl in AppState.AvailableCefrLevels)
+                {
+                    <option value="@lvl">@lvl</option>
+                }
+            </select>
+
+            <button class="btn btn-sm" @onclick="ToggleDirection" data-testid="toggle-direction">
+                ⇄ @(_germanToNative ? $"DE → {L.CurrentLang.ToUpperInvariant()}" : $"{L.CurrentLang.ToUpperInvariant()} → DE")
+            </button>
+
+            <button class="btn btn-sm @(_hideArticleQuiz ? "btn-warning" : "")" @onclick="ToggleHideArticle" data-testid="toggle-hide-article">
+                @(_hideArticleQuiz ? L.T("hide_art_on") : L.T("hide_art_off"))
+            </button>
+
+            <button class="btn btn-sm @(Tts.IsSlowMode ? "btn-warning" : "")" @onclick="ToggleTtsSpeed" data-testid="btn-tts-speed">
+                @(Tts.IsSlowMode ? L.T("speed_slow") : L.T("speed_norm"))
+            </button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_ttsWarning))
+    {
+        <div class="alert alert-warning">@_ttsWarning</div>
+    }
+
+    @if (CurrentCard is null)
+    {
+        <div class="panel" style="text-align: center; padding: 36px 20px;">
+            <div style="font-size: 3rem;">🎉</div>
+            <h2>@L.T("done_title")</h2>
+            <div class="row-wrap" style="justify-content: center; margin-top: 16px;">
+                <button class="btn btn-primary btn-lg" @onclick="StartCramSession" data-testid="btn-cram">
+                    @L.T("btn_cram")
+                </button>
+            </div>
+        </div>
+    }
+    else
+    {
+        var articleAttr = CurrentCard.HasArticle ? CurrentCard.Article.ToWireValue() : "none";
+        var showArticleNow = !_hideArticleQuiz || _isFlipped;
+        var currentTranslation = CurrentCard.GetTranslation(L.CurrentLang);
+
+        <div class="flashcard" data-testid="flashcard" data-article="@(showArticleNow ? articleAttr : "none")">
+            <div class="row-wrap" style="justify-content: center; gap: 6px;">
+                <span class="badge">@CurrentCard.Category</span>
+                <span class="badge">@CurrentCard.CefrLevel</span>
+                @if (CurrentCard.IsPersonal)
+                {
+                    <span class="badge badge-student">🔒</span>
+                }
+            </div>
+
+            @if (_germanToNative || _isFlipped)
+            {
+                @if (CurrentCard.HasArticle)
+                {
+                    if (showArticleNow)
+                    {
+                        <span class="article-badge @CurrentCard.ArticleCssClass" data-testid="article-badge">
+                            @CurrentCard.DisplayArticlePrefix
+                        </span>
+                    }
+                    else
+                    {
+                        <span class="article-badge article-none" data-testid="article-badge">
+                            @L.T("guess_art")
+                        </span>
+                    }
+                }
+                else
+                {
+                    <span class="article-badge article-none" data-testid="article-badge">
+                        @CurrentCard.PartOfSpeech.ToWireValue()
+                    </span>
+                }
+
+                <div class="flashcard-word" data-testid="card-word">@CurrentCard.Word</div>
+
+                @if (!string.IsNullOrWhiteSpace(CurrentCard.GrammarSummary) && (_isFlipped || !_hideArticleQuiz))
+                {
+                    <div class="flashcard-forms" data-testid="card-forms">@CurrentCard.GrammarSummary</div>
+                }
+
+                <!-- Кнопки озвучки (Немецкий DE + пример + родной язык при желании) -->
+                <div class="tts-bar">
+                    <button class="btn btn-sm" @onclick="SpeakWordAsync" data-testid="btn-speak-word">
+                        @L.T("speak_word")
+                    </button>
+                    @if (!string.IsNullOrWhiteSpace(CurrentCard.ExampleDe) && _isFlipped)
+                    {
+                        <button class="btn btn-sm" @onclick="SpeakExampleAsync" data-testid="btn-speak-example">
+                            @L.T("speak_example")
+                        </button>
+                    }
+                    @if (_isFlipped && !string.IsNullOrWhiteSpace(currentTranslation))
+                    {
+                        <button class="btn btn-sm" @onclick="() => SpeakTranslationAsync(currentTranslation)" data-testid="btn-speak-translation">
+                            @L.T("speak_translation") (@L.CurrentLang.ToUpperInvariant())
+                        </button>
+                    }
+                </div>
+            }
+
+            @if (!_germanToNative && !_isFlipped)
+            {
+                <div class="flashcard-translation" dir="@(L.IsRtl ? "rtl" : "ltr")" data-testid="card-translation">@currentTranslation</div>
+                <p class="muted">@L.T("recall_hint")</p>
+            }
+
+            @if (_isFlipped)
+            {
+                <hr style="width: 100%; border: 0; border-top: 1px solid var(--border); margin: 4px 0;" />
+
+                <div class="flashcard-translation" dir="@(L.IsRtl ? "rtl" : "ltr")" data-testid="card-translation">
+                    @currentTranslation
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(CurrentCard.ExampleDe))
+                {
+                    <div class="flashcard-example">
+                        <div class="flashcard-example-de" data-testid="card-example-de">@CurrentCard.ExampleDe</div>
+                        @if (!string.IsNullOrWhiteSpace(CurrentCard.ExampleRu) && L.CurrentLang == "ru")
+                        {
+                            <div class="flashcard-example-ru" data-testid="card-example-ru">@CurrentCard.ExampleRu</div>
+                        }
+                    </div>
+                }
+            }
+        </div>
+
+        @if (!_isFlipped)
+        {
+            <button class="btn btn-primary btn-lg" style="width: 100%;" @onclick="FlipCardAsync" data-testid="btn-flip">
+                @L.T("btn_flip")
+            </button>
+        }
+        else
+        {
+            <div class="study-actions">
+                <button class="btn btn-danger btn-lg" @onclick="() => AnswerAsync(ReviewOutcome.Repeat)" data-testid="btn-repeat">
+                    @L.T("btn_repeat")
+                </button>
+                <button class="btn btn-success btn-lg" @onclick="() => AnswerAsync(ReviewOutcome.Know)" data-testid="btn-know">
+                    @L.T("btn_know")
+                </button>
+            </div>
+        }
+
+        <div class="muted" style="text-align: center; margin-top: 10px;">
+            <span style="color: var(--der); font-weight: 700;">der</span> •
+            <span style="color: var(--die); font-weight: 700;">die</span> •
+            <span style="color: var(--das); font-weight: 700;">das</span> •
+            <span style="color: var(--die-pl); font-weight: 700;">die (Pl.)</span>
+        </div>
+    }
+</div>
+
+@code {
+    private List<VocabCard> _queue = new();
+    private readonly Dictionary<string, int> _sessionRetries = new();
+    private StudyDeckStats _stats = new();
+
+    private bool _isFlipped;
+    private bool _germanToNative = true;
+    private bool _hideArticleQuiz;
+    private bool _cramMode;
+    private string _selectedCategory = string.Empty;
+    private string _selectedCefr = string.Empty;
+    private string _ttsWarning = string.Empty;
+
+    private VocabCard? CurrentCard => _queue.Count > 0 ? _queue[0] : null;
+
+    protected override void OnInitialized()
+    {
+        AppState.StateChanged += HandleExternalStateChanged;
+        L.LanguageChanged += HandleExternalStateChanged;
+        RebuildQueue();
+    }
+
+    private void HandleExternalStateChanged()
+    {
+        _stats = AppState.GetStats();
+        if (_queue.Count == 0 && AppState.VisibleCards.Count > 0)
+        {
+            RebuildQueue();
+        }
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void RebuildQueue()
+    {
+        _stats = AppState.GetStats();
+        _queue = AppState.BuildStudyQueue(
+            maxNew: 20,
+            cramMode: _cramMode,
+            categoryFilter: string.IsNullOrWhiteSpace(_selectedCategory) ? null : _selectedCategory,
+            cefrFilter: string.IsNullOrWhiteSpace(_selectedCefr) ? null : _selectedCefr);
+        _sessionRetries.Clear();
+        _isFlipped = false;
+    }
+
+    private void StartCramSession()
+    {
+        _cramMode = true;
+        RebuildQueue();
+    }
+
+    private async Task FlipCardAsync()
+    {
+        await Tts.StopAsync();
+        _isFlipped = true;
+    }
+
+    private async Task AnswerAsync(ReviewOutcome outcome)
+    {
+        if (CurrentCard is null) return;
+        await Tts.StopAsync();
+
+        var answered = CurrentCard;
+        _queue.RemoveAt(0);
+        await AppState.RecordReviewAsync(answered, outcome);
+
+        if (outcome == ReviewOutcome.Repeat)
+        {
+            AppState.RequeueMissedCard(_queue, answered, _sessionRetries);
+        }
+
+        _isFlipped = false;
+        _stats = AppState.GetStats();
+    }
+
+    private async Task SpeakWordAsync()
+    {
+        if (CurrentCard is null) return;
+        var res = await Tts.SpeakCardWordAsync(CurrentCard);
+        _ttsWarning = res.Ok ? string.Empty : "TTS (de-DE) unavailable in this browser.";
+    }
+
+    private async Task SpeakExampleAsync()
+    {
+        if (CurrentCard is null) return;
+        var res = await Tts.SpeakCardExampleAsync(CurrentCard);
+        _ttsWarning = res.Ok ? string.Empty : "TTS error.";
+    }
+
+    private async Task SpeakTranslationAsync(string text)
+    {
+        await Tts.SpeakTranslationAsync(text, L.NativeTtsLocale);
+    }
+
+    private void ToggleTtsSpeed() => Tts.ToggleSpeed();
+
+    private void ToggleDirection()
+    {
+        _germanToNative = !_germanToNative;
+        _isFlipped = false;
+    }
+
+    private void ToggleHideArticle() => _hideArticleQuiz = !_hideArticleQuiz;
+
+    private void OnCategoryChanged(ChangeEventArgs e)
+    {
+        _selectedCategory = e.Value?.ToString() ?? string.Empty;
+        _cramMode = false;
+        RebuildQueue();
+    }
+
+    private void OnCefrChanged(ChangeEventArgs e)
+    {
+        _selectedCefr = e.Value?.ToString() ?? string.Empty;
+        _cramMode = false;
+        RebuildQueue();
+    }
+
+    private async Task HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (CurrentCard is null) return;
+
+        if (e.Code == "Space" && !_isFlipped)
+        {
+            await FlipCardAsync();
+        }
+        else if (e.Key == "1" && _isFlipped)
+        {
+            await AnswerAsync(ReviewOutcome.Repeat);
+        }
+        else if (e.Key == "2" && _isFlipped)
+        {
+            await AnswerAsync(ReviewOutcome.Know);
+        }
+        else if (e.Key is "s" or "S" or "ы" or "Ы")
+        {
+            await SpeakWordAsync();
+        }
+    }
+
+    public void Dispose()
+    {
+        AppState.StateChanged -= HandleExternalStateChanged;
+        L.LanguageChanged -= HandleExternalStateChanged;
+        _ = Tts.StopAsync();
+    }
+}

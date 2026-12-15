@@ -1,0 +1,367 @@
+@* ============================================================================
+   ФАЙЛ: Pages/DeckPage.razor
+   ЗАЧЕМ НУЖЕН: Просмотр всего словаря (571+ слово), поиск на всех 5 языках,
+   озвучка, добавление общих слов (Админ), личных слов (все) и кнопка
+   «Предложить слово» для одногруппников — полностью переведено на 5 языков!
+   ============================================================================ *@
+
+@page "/deck"
+@implements IDisposable
+@inject HybridDeckAndProgressService AppState
+@inject WebSpeechTtsService Tts
+@inject UiLocalizationService L
+
+<PageTitle>@L.T("nav_deck") — DeutschCards</PageTitle>
+
+<div class="panel">
+    <div class="row-wrap" style="justify-content: space-between; margin-bottom: 12px;">
+        <div>
+            <h2 style="margin: 0;">📚 @L.T("nav_deck") (@FilteredCards.Count / @AppState.VisibleCards.Count)</h2>
+        </div>
+
+        <div class="row-wrap">
+            @if (AppState.IsAdmin)
+            {
+                <button class="btn btn-primary" @onclick="() => OpenModal(ModalMode.AddShared)" data-testid="btn-add-shared-word">
+                    @L.T("btn_shared")
+                </button>
+            }
+            else
+            {
+                <button class="btn btn-primary" @onclick="() => OpenModal(ModalMode.Suggest)" data-testid="btn-suggest-word">
+                    @L.T("btn_suggest")
+                </button>
+            }
+
+            <button class="btn" @onclick="() => OpenModal(ModalMode.AddPersonal)" data-testid="btn-add-personal-word">
+                @L.T("btn_personal")
+            </button>
+            @if (AppState.IsAdmin)
+            {
+                <button class="btn btn-sm" @onclick="AppState.ExportVisibleCardsAsCsvAsync">⬇ CSV</button>
+                <button class="btn btn-sm" @onclick="AppState.ExportVisibleCardsAsJsonAsync">⬇ JSON</button>
+            }
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_feedback))
+    {
+        <div class="alert @(_feedbackIsError ? "alert-danger" : "alert-success")">@_feedback</div>
+    }
+
+    <!-- Поиск и фильтры -->
+    <div class="form-grid">
+        <input class="input" dir="@(L.IsRtl ? "rtl" : "ltr")" placeholder="@L.T("search_placeholder")" @bind="_search" @bind:event="oninput" data-testid="deck-search" />
+
+        <select class="select" @bind="_articleFilter" data-testid="deck-filter-article">
+            <option value="">@L.T("filter_all_articles")</option>
+            <option value="der">der</option>
+            <option value="die">die</option>
+            <option value="das">das</option>
+            <option value="die_pl">die (Pl.)</option>
+            <option value="none">@L.T("filter_no_article")</option>
+        </select>
+
+        <select class="select" @bind="_scopeFilter" data-testid="deck-filter-scope">
+            <option value="all">@L.T("scope_all")</option>
+            <option value="shared">@L.T("scope_shared")</option>
+            <option value="personal">@L.T("scope_personal")</option>
+        </select>
+    </div>
+</div>
+
+<!-- Список карточек -->
+<div class="deck-grid">
+    @foreach (var card in FilteredCards.Take(_visibleLimit))
+    {
+        var tr = card.GetTranslation(L.CurrentLang);
+        <div class="deck-item" data-testid="deck-card-item">
+            <div class="row-wrap" style="justify-content: space-between;">
+                <span class="article-badge @card.ArticleCssClass">
+                    @(card.HasArticle ? card.DisplayArticlePrefix : card.PartOfSpeech.ToWireValue())
+                </span>
+                <div class="row-wrap" style="gap: 4px;">
+                    @if (card.IsPersonal)
+                    {
+                        <span class="badge badge-student">🔒</span>
+                    }
+                    <span class="badge">@card.CefrLevel</span>
+                    <button class="btn btn-sm" @onclick="() => Tts.SpeakCardWordAsync(card)" title="DE">🔊</button>
+                    @if (CanDelete(card))
+                    {
+                        <button class="btn btn-sm" @onclick="() => DeleteCardAsync(card)" title="Delete">🗑</button>
+                    }
+                </div>
+            </div>
+
+            <div style="font-size: 1.18rem; font-weight: 800;">@card.Word</div>
+            <div style="font-weight: 600;" dir="@(L.IsRtl ? "rtl" : "ltr")">@tr</div>
+
+            @if (!string.IsNullOrWhiteSpace(card.GrammarSummary))
+            {
+                <div class="muted">@card.GrammarSummary</div>
+            }
+
+            @if (!string.IsNullOrWhiteSpace(card.ExampleDe))
+            {
+                <div class="muted" style="font-style: italic;">«@card.ExampleDe»</div>
+            }
+
+            <div class="muted" style="font-size: 0.78rem;">@card.Category</div>
+        </div>
+    }
+</div>
+
+@if (FilteredCards.Count > _visibleLimit)
+{
+    <div style="text-align: center; margin-top: 16px;">
+        <button class="btn" @onclick="() => _visibleLimit += 80">
+            @L.T("show_more") (+@(FilteredCards.Count - _visibleLimit))
+        </button>
+    </div>
+}
+
+<!-- Модальное окно добавления или предложения слова (на всех 5 языках!) -->
+@if (_modalOpen)
+{
+    <div class="modal-backdrop" @onclick="CloseModal">
+        <div class="modal-card" dir="@(L.IsRtl ? "rtl" : "ltr")" @onclick:stopPropagation="true" data-testid="word-form-modal">
+            <h3>@ModalTitle</h3>
+            <p class="muted">@ModalSubtitle</p>
+
+            <div class="form-grid" style="margin-bottom: 12px;">
+                <div class="form-group">
+                    <label>@L.T("lbl_pos")</label>
+                    <select class="select" @bind="_formPos" data-testid="input-pos">
+                        <option value="noun">@L.T("pos_noun")</option>
+                        <option value="verb">@L.T("pos_verb")</option>
+                        <option value="adjective">@L.T("pos_adj")</option>
+                        <option value="phrase">@L.T("pos_phrase")</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label>@L.T("lbl_article")</label>
+                    <select class="select" @bind="_formArticle" data-testid="input-article">
+                        <option value="">@L.T("lbl_no_article")</option>
+                        <option value="der">der</option>
+                        <option value="die">die</option>
+                        <option value="das">das</option>
+                        <option value="die_pl">die (Pl.)</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="form-grid" style="margin-bottom: 12px;">
+                <div class="form-group">
+                    <label>@L.T("lbl_de_word")</label>
+                    <input class="input" dir="ltr" placeholder="Tisch" @bind="_formWord" data-testid="input-word" />
+                </div>
+                <div class="form-group">
+                    <label>@L.T("lbl_translation")</label>
+                    <input class="input" @bind="_formTranslation" data-testid="input-translation" />
+                </div>
+            </div>
+
+            <div class="form-grid" style="margin-bottom: 12px;">
+                <div class="form-group">
+                    <label>@L.T("lbl_plural")</label>
+                    <input class="input" dir="ltr" placeholder="-e" @bind="_formPlural" data-testid="input-plural" />
+                </div>
+                <div class="form-group">
+                    <label>@L.T("lbl_verb_forms")</label>
+                    <input class="input" dir="ltr" placeholder="gehen — ging — ist gegangen" @bind="_formVerbForms" data-testid="input-verb-forms" />
+                </div>
+            </div>
+
+            <div class="form-group" style="margin-bottom: 12px;">
+                <label>@L.T("lbl_example_de")</label>
+                <input class="input" dir="ltr" placeholder="Der Tisch steht am Fenster." @bind="_formExampleDe" data-testid="input-example-de" />
+            </div>
+
+            <div class="form-grid" style="margin-bottom: 16px;">
+                <div class="form-group">
+                    <label>@L.T("lbl_topic")</label>
+                    <input class="input" @bind="_formCategory" data-testid="input-category" />
+                </div>
+                <div class="form-group">
+                    <label>@L.T("level")</label>
+                    <select class="select" @bind="_formCefr">
+                        <option value="A1">A1</option>
+                        <option value="A2">A2</option>
+                        <option value="B1">B1</option>
+                        <option value="B2">B2</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="row-wrap" style="justify-content: flex-end;">
+                <button class="btn" @onclick="CloseModal">@L.T("btn_cancel")</button>
+                <button class="btn btn-primary" @onclick="SaveModalAsync" data-testid="btn-save-word">
+                    @(_modalMode == ModalMode.Suggest ? L.T("btn_send_suggest") : L.T("btn_save"))
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private enum ModalMode { AddShared, AddPersonal, Suggest }
+
+    private string _search = string.Empty;
+    private string _articleFilter = string.Empty;
+    private string _scopeFilter = "all";
+    private int _visibleLimit = 60;
+
+    private bool _modalOpen;
+    private ModalMode _modalMode = ModalMode.AddShared;
+
+    private string _formPos = "noun";
+    private string _formArticle = "der";
+    private string _formWord = string.Empty;
+    private string _formTranslation = string.Empty;
+    private string _formPlural = string.Empty;
+    private string _formVerbForms = string.Empty;
+    private string _formExampleDe = string.Empty;
+    private string _formCategory = "Lektion";
+    private string _formCefr = "A1";
+
+    private string _feedback = string.Empty;
+    private bool _feedbackIsError;
+
+    private List<VocabCard> FilteredCards => AppState.VisibleCards.Where(c =>
+    {
+        if (!string.IsNullOrWhiteSpace(_search))
+        {
+            var q = _search.Trim();
+            bool match = c.Word.Contains(q, StringComparison.OrdinalIgnoreCase)
+                         || c.TranslationRu.Contains(q, StringComparison.OrdinalIgnoreCase)
+                         || c.Translations.Values.Any(v => v.Contains(q, StringComparison.OrdinalIgnoreCase))
+                         || c.Category.Contains(q, StringComparison.OrdinalIgnoreCase);
+            if (!match) return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_articleFilter))
+        {
+            if (_articleFilter == "none" && c.HasArticle) return false;
+            if (_articleFilter != "none" && c.Article.ToWireValue() != _articleFilter) return false;
+        }
+
+        if (_scopeFilter == "shared" && c.IsPersonal) return false;
+        if (_scopeFilter == "personal" && !c.IsPersonal) return false;
+
+        return true;
+    }).ToList();
+
+    private string ModalTitle => _modalMode switch
+    {
+        ModalMode.AddShared => L.T("modal_title_shared"),
+        ModalMode.AddPersonal => L.T("modal_title_personal"),
+        _ => L.T("modal_title_suggest")
+    };
+
+    private string ModalSubtitle => _modalMode switch
+    {
+        ModalMode.Suggest => L.T("modal_sub_suggest"),
+        ModalMode.AddPersonal => L.T("modal_sub_personal"),
+        _ => ""
+    };
+
+    protected override void OnInitialized()
+    {
+        AppState.StateChanged += HandleChanged;
+        L.LanguageChanged += HandleChanged;
+    }
+
+    private void HandleChanged() => InvokeAsync(StateHasChanged);
+
+    private bool CanDelete(VocabCard card) => card.IsPersonal
+        ? string.Equals(card.CreatedBy, AppState.ActiveUserId, StringComparison.OrdinalIgnoreCase)
+        : AppState.IsAdmin;
+
+    private void OpenModal(ModalMode mode)
+    {
+        _modalMode = mode;
+        _formWord = string.Empty;
+        _formTranslation = string.Empty;
+        _formPlural = string.Empty;
+        _formVerbForms = string.Empty;
+        _formExampleDe = string.Empty;
+        _modalOpen = true;
+    }
+
+    private void CloseModal() => _modalOpen = false;
+
+    private async Task SaveModalAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_formWord) || string.IsNullOrWhiteSpace(_formTranslation))
+        {
+            _feedback = L.T("err_fill_word");
+            _feedbackIsError = true;
+            return;
+        }
+
+        var article = GermanEnumExtensions.ParseArticle(_formArticle);
+        var pos = GermanEnumExtensions.ParsePartOfSpeech(_formPos);
+        var trText = _formTranslation.Trim();
+
+        if (_modalMode == ModalMode.Suggest)
+        {
+            var sug = new WordSuggestion
+            {
+                PartOfSpeech = pos,
+                Article = article,
+                Word = _formWord.Trim(),
+                PluralForm = _formPlural.Trim(),
+                VerbForms = _formVerbForms.Trim(),
+                TranslationRu = trText,
+                ExampleDe = _formExampleDe.Trim(),
+                Category = _formCategory.Trim(),
+                CefrLevel = _formCefr
+            };
+
+            var res = await AppState.SuggestWordAsync(sug);
+            _feedback = res.Message;
+            _feedbackIsError = !res.Ok;
+        }
+        else
+        {
+            var card = new VocabCard
+            {
+                PartOfSpeech = pos,
+                Article = article,
+                Word = _formWord.Trim(),
+                PluralForm = _formPlural.Trim(),
+                VerbForms = _formVerbForms.Trim(),
+                TranslationRu = trText,
+                Translations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [L.CurrentLang] = trText
+                },
+                ExampleDe = _formExampleDe.Trim(),
+                Category = _formCategory.Trim(),
+                CefrLevel = _formCefr,
+                Source = "manual"
+            };
+
+            var res = await AppState.AddCardsAsync(new[] { card }, asPersonal: _modalMode == ModalMode.AddPersonal);
+            _feedback = res.Message;
+            _feedbackIsError = !res.Ok;
+        }
+
+        _modalOpen = false;
+    }
+
+    private async Task DeleteCardAsync(VocabCard card)
+    {
+        var res = await AppState.DeleteCardAsync(card);
+        _feedback = res.Message;
+        _feedbackIsError = !res.Ok;
+    }
+
+    public void Dispose()
+    {
+        AppState.StateChanged -= HandleChanged;
+        L.LanguageChanged -= HandleChanged;
+    }
+}

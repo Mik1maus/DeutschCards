@@ -1,0 +1,28 @@
+## .NET / C# артефакты сборки
+bin/
+obj/
+publish/
+publish_test/
+*.user
+*.suo
+*.cache
+.vs/
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+## Тесты и логи
+TestResults/
+*.trx
+*.coverage
+
+## Секреты (НИКОГДА не загружать в Git!)
+.env
+.env.local
+supabase/.temp/
+appsettings.Development.json
+
+## Python / OS
+__pycache__/
+.DS_Store
+Thumbs.db

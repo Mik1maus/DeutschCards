@@ -1,0 +1,343 @@
+@* ============================================================================
+   ФАЙЛ: Pages/GroupPage.razor
+   ЗАЧЕМ НУЖЕН: Страница входа, регистрации и управления группой курсов —
+   полностью переведена на все 5 языков (RU / UA / TR / AR / EN)!
+   Когда URL и ключ Supabase прописаны в appsettings.json, технические поля
+   свёрнуты, и одногруппники видят только чистый вход и поле кода DE-XXXX-XXXX!
+   ============================================================================ *@
+
+@page "/group"
+@implements IDisposable
+@inject HybridDeckAndProgressService AppState
+@inject LocalStoreService Store
+@inject UiLocalizationService L
+
+<PageTitle>@L.T("nav_group") — DeutschCards</PageTitle>
+
+<div dir="@(L.IsRtl ? "rtl" : "ltr")">
+    @if (!string.IsNullOrEmpty(_status))
+    {
+        <div class="alert @(_isError ? "alert-danger" : "alert-success")">@_status</div>
+    }
+
+    <!-- 1. Вход / Регистрация и группа (главный блок, когда облако подключено) -->
+    @if (AppState.IsCloudMode)
+    {
+        @if (AppState.Session is null || !AppState.Session.IsAuthenticated)
+        {
+            <div class="panel">
+                <h2>@L.T("grp_auth_title")</h2>
+                <div class="form-grid" style="margin-bottom: 14px;">
+                    <div class="form-group">
+                        <label>@L.T("grp_your_name")</label>
+                        <input class="input" placeholder="Alex" @bind="_authName" data-testid="input-auth-name" />
+                    </div>
+                    <div class="form-group">
+                        <label>Email</label>
+                        <input class="input" dir="ltr" type="email" placeholder="you@example.com" @bind="_authEmail" data-testid="input-auth-email" />
+                    </div>
+                    <div class="form-group">
+                        <label>@L.T("grp_password")</label>
+                        <input class="input" dir="ltr" type="password" placeholder="••••••" @bind="_authPassword" data-testid="input-auth-password" />
+                    </div>
+                </div>
+                <div class="row-wrap">
+                    <button class="btn btn-primary" @onclick="SignInAsync" disabled="@_busy" data-testid="btn-signin">@L.T("grp_btn_signin")</button>
+                    <button class="btn" @onclick="SignUpAsync" disabled="@_busy" data-testid="btn-signup">@L.T("grp_btn_signup")</button>
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="panel">
+                <div class="row-wrap" style="justify-content: space-between; margin-bottom: 14px;">
+                    <div>
+                        <h3 style="margin: 0;">👤 @AppState.ActiveDisplayName (@AppState.Session.Email)</h3>
+                        <div class="muted">@L.T("role_label"): <strong>@(AppState.IsAdmin ? L.T("role_admin") : L.T("role_student"))</strong></div>
+                    </div>
+                    <div class="row-wrap">
+                        <button class="btn btn-sm" @onclick="SyncNowAsync" disabled="@_busy" data-testid="btn-sync-now">@L.T("grp_btn_sync")</button>
+                        <button class="btn btn-sm btn-danger" @onclick="SignOutAsync" data-testid="btn-signout">@L.T("grp_btn_signout")</button>
+                    </div>
+                </div>
+
+                @if (AppState.Group is null)
+                {
+                    <div class="form-grid">
+                        <!-- Блок для всех одногруппников: вход по инвайт-коду DE-XXXX-XXXX -->
+                        <div class="deck-item">
+                            <h4 style="margin: 0;">@L.T("grp_join_title")</h4>
+                            <input class="input" dir="ltr" placeholder="DE-XXXX-XXXX" @bind="_joinInviteCode" data-testid="input-join-invite-code" />
+                            <button class="btn btn-success" @onclick="JoinGroupAsync" disabled="@_busy" data-testid="btn-join-group">
+                                @L.T("grp_join_btn")
+                            </button>
+                        </div>
+
+                        <!-- Создание новой группы -->
+                        <div class="deck-item">
+                            <h4 style="margin: 0;">@L.T("grp_create_title")</h4>
+                            <input class="input" placeholder="Deutsch Kurs A1" @bind="_newGroupName" data-testid="input-group-name" />
+                            <button class="btn btn-primary" @onclick="CreateGroupAsync" disabled="@_busy" data-testid="btn-create-group">
+                                @L.T("grp_create_btn")
+                            </button>
+                        </div>
+                    </div>
+                }
+                else
+                {
+                    <p class="muted" style="text-align: center; margin: 0 0 6px;">@L.T("grp_invite_hint") <strong>@AppState.Group.Name</strong></p>
+                    <div class="invite-code-box" dir="ltr" data-testid="display-invite-code">@AppState.Group.InviteCode</div>
+
+                    <div class="row-wrap" style="justify-content: center; margin-top: 14px;">
+                        <button class="btn" @onclick="CopyInviteAsync">@L.T("grp_copy_code")</button>
+                        @if (AppState.IsAdmin)
+                        {
+                            <button class="btn btn-primary" @onclick="UploadDemoToCloudAsync" disabled="@_busy" data-testid="btn-upload-demo-to-cloud">
+                                ⬆ Загрузить все 571 слово (5 языков) в группу
+                            </button>
+                            <button class="btn btn-warning" @onclick="RegenerateInviteAsync" disabled="@_busy" data-testid="btn-regenerate-invite">
+                                🔐 Новый код
+                            </button>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    }
+
+    <!-- 2. Очередь предложенных слов с урока -->
+    <div class="panel">
+        <h2>@L.T("grp_suggestions_title") (@PendingSuggestions.Count)</h2>
+
+        @if (AppState.Suggestions.Count == 0)
+        {
+            <div class="alert alert-info">@L.T("grp_no_suggestions")</div>
+        }
+        else
+        {
+            @foreach (var s in AppState.Suggestions)
+            {
+                <div class="deck-item" style="margin-bottom: 10px;" data-testid="moderation-item">
+                    <div class="row-wrap" style="justify-content: space-between;">
+                        <div class="row-wrap" dir="ltr">
+                            <span class="article-badge @s.Article.ToCssClass()">
+                                @(s.Article != GermanArticle.None ? s.Article.ToDisplayText() : s.PartOfSpeech.ToWireValue())
+                            </span>
+                            <strong>@s.Word</strong> — @s.TranslationRu
+                        </div>
+                        <span class="badge @(s.Status == SuggestionStatus.Approved ? "badge-cloud" : s.Status == SuggestionStatus.Rejected ? "badge-offline" : "badge-demo")">
+                            @(s.Status switch { SuggestionStatus.Approved => L.T("grp_status_approved"), SuggestionStatus.Rejected => L.T("grp_status_rejected"), _ => L.T("grp_status_pending") })
+                        </span>
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(s.ExampleDe))
+                    {
+                        <div class="muted" dir="ltr">@s.ExampleDe</div>
+                    }
+                    <div class="muted">@s.SuggestedByName • @s.Category</div>
+
+                    @if (AppState.IsAdmin && s.Status == SuggestionStatus.Pending)
+                    {
+                        <div class="row-wrap" style="margin-top: 6px;">
+                            <button class="btn btn-sm btn-success" @onclick="() => ApproveAsync(s)" data-testid="btn-approve-suggestion">
+                                @L.T("grp_btn_approve")
+                            </button>
+                            <button class="btn btn-sm btn-danger" @onclick="() => RejectAsync(s)" data-testid="btn-reject-suggestion">
+                                @L.T("grp_btn_reject")
+                            </button>
+                        </div>
+                    }
+                </div>
+            }
+        }
+    </div>
+
+    <!-- 3. Настройки подключения Supabase (аккуратно свёрнуты, если облако уже прописано в appsettings.json!) -->
+    @if (!AppState.IsCloudMode || AppState.IsAdmin)
+    {
+        <details class="panel" open="@(!AppState.IsCloudMode)">
+            <summary style="cursor: pointer; font-weight: 700;">@L.T("grp_cloud_settings_toggle")</summary>
+            <div style="margin-top: 12px;">
+                <div class="form-grid" style="margin-bottom: 12px;">
+                    <div class="form-group">
+                        <label>Supabase Project URL</label>
+                        <input class="input" dir="ltr" placeholder="https://xxxxx.supabase.co" @bind="_supabaseUrl" data-testid="input-supabase-url" />
+                    </div>
+                    <div class="form-group">
+                        <label>Supabase Publishable Key (anon key)</label>
+                        <input class="input" dir="ltr" placeholder="sb_publishable_... / eyJ..." @bind="_supabaseKey" data-testid="input-supabase-key" />
+                    </div>
+                </div>
+
+                <div class="row-wrap">
+                    <button class="btn btn-primary" @onclick="SaveCloudConfigAsync" data-testid="btn-save-cloud-config">
+                        💾 @L.T("btn_save")
+                    </button>
+                    @if (AppState.IsCloudMode)
+                    {
+                        <button class="btn" @onclick="SwitchToDemoAsync" data-testid="btn-switch-demo-mode">
+                            🏠 Demo Mode
+                        </button>
+                    }
+                </div>
+            </div>
+        </details>
+    }
+</div>
+
+@code {
+    private string _supabaseUrl = string.Empty;
+    private string _supabaseKey = string.Empty;
+
+    private string _authName = string.Empty;
+    private string _authEmail = string.Empty;
+    private string _authPassword = string.Empty;
+
+    private string _newGroupName = "Deutsch Kurs A1";
+    private string _joinInviteCode = string.Empty;
+
+    private bool _busy;
+    private string _status = string.Empty;
+    private bool _isError;
+
+    private List<WordSuggestion> PendingSuggestions =>
+        AppState.Suggestions.Where(s => s.Status == SuggestionStatus.Pending).ToList();
+
+    protected override void OnInitialized()
+    {
+        AppState.StateChanged += HandleChanged;
+        L.LanguageChanged += HandleChanged;
+        _supabaseUrl = AppState.CloudConfig.Url;
+        _supabaseKey = AppState.CloudConfig.PublishableKey;
+    }
+
+    private void HandleChanged() => InvokeAsync(StateHasChanged);
+
+    private async Task SaveCloudConfigAsync()
+    {
+        var res = await AppState.SaveCloudConfigAsync(_supabaseUrl, _supabaseKey);
+        SetStatus(res.Ok, res.Message);
+    }
+
+    private async Task SwitchToDemoAsync()
+    {
+        await AppState.SwitchToDemoModeAsync();
+        _supabaseUrl = string.Empty;
+        _supabaseKey = string.Empty;
+        SetStatus(true, "Demo Mode");
+    }
+
+    private async Task SignUpAsync()
+    {
+        _busy = true;
+        try
+        {
+            var res = await AppState.SignUpAsync(_authEmail, _authPassword, _authName);
+            SetStatus(res.Success, res.Success ? "✅ OK!" : res.ErrorMessage);
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task SignInAsync()
+    {
+        _busy = true;
+        try
+        {
+            var res = await AppState.SignInAsync(_authEmail, _authPassword);
+            SetStatus(res.Success, res.Success ? "✅ OK!" : res.ErrorMessage);
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task SignOutAsync()
+    {
+        await AppState.SignOutAsync();
+        SetStatus(true, "OK");
+    }
+
+    private async Task CreateGroupAsync()
+    {
+        _busy = true;
+        try
+        {
+            var res = await AppState.CreateCourseGroupAsync(_newGroupName);
+            SetStatus(res.Ok, res.Message);
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task JoinGroupAsync()
+    {
+        _busy = true;
+        try
+        {
+            var res = await AppState.JoinCourseGroupAsync(_joinInviteCode);
+            SetStatus(res.Ok, res.Message);
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task RegenerateInviteAsync()
+    {
+        _busy = true;
+        try
+        {
+            var res = await AppState.RegenerateInviteCodeAsync();
+            SetStatus(res.Ok, res.Message);
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task UploadDemoToCloudAsync()
+    {
+        _busy = true;
+        try
+        {
+            var res = await AppState.UploadLocalDemoCardsToCloudAsync();
+            SetStatus(res.Ok, res.Message);
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task SyncNowAsync()
+    {
+        _busy = true;
+        try
+        {
+            var res = await AppState.SyncWithCloudAsync();
+            SetStatus(res.Ok, res.Message);
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task CopyInviteAsync()
+    {
+        if (AppState.Group is null) return;
+        var ok = await Store.CopyTextAsync(AppState.Group.InviteCode);
+        SetStatus(ok, ok ? $"✅ {AppState.Group.InviteCode}" : AppState.Group.InviteCode);
+    }
+
+    private async Task ApproveAsync(WordSuggestion s)
+    {
+        var res = await AppState.ApproveSuggestionAsync(s);
+        SetStatus(res.Ok, res.Message);
+    }
+
+    private async Task RejectAsync(WordSuggestion s)
+    {
+        var res = await AppState.RejectSuggestionAsync(s);
+        SetStatus(res.Ok, res.Message);
+    }
+
+    private void SetStatus(bool ok, string message)
+    {
+        _isError = !ok;
+        _status = message;
+    }
+
+    public void Dispose()
+    {
+        AppState.StateChanged -= HandleChanged;
+        L.LanguageChanged -= HandleChanged;
+    }
+}

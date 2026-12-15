@@ -1,0 +1,8 @@
+<Project>
+  <!-- Общие настройки компилятора C# для всех проектов в решении DeutschCards -->
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>12.0</LangVersion>
+  </PropertyGroup>
+</Project>
